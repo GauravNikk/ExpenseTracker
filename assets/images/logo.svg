@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Background Gradient -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+
+    <!-- Accent Emerald Gradient -->
+    <linearGradient id="emeraldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Base Squircle Container -->
+  <rect x="16" y="16" width="480" height="480" rx="100" fill="url(#bgGrad)" />
+
+  <!-- Subtle Outer Border Accent -->
+  <rect x="16" y="16" width="480" height="480" rx="100" fill="none" stroke="#334155" stroke-width="4" opacity="0.6"/>
+
+  <!-- Calendar Header Dots (Signifying "Daily") -->
+  <g fill="#64748B" opacity="0.8">
+    <circle cx="176" cy="100" r="12" />
+    <circle cx="228" cy="100" r="12" />
+    <circle cx="284" cy="100" r="12" />
+    <circle cx="336" cy="100" r="12" />
+  </g>
+
+  <!-- Central Card / Wallet Motif -->
+  <rect x="116" y="160" width="280" height="180" rx="24" fill="#334155" opacity="0.5"/>
+  <rect x="136" y="180" width="240" height="180" rx="24" fill="#1E293B" stroke="#475569" stroke-width="3"/>
+
+  <!-- Glowing Expense Growth & Analytics Bar -->
+  <path d="M 176 310 L 226 260 L 276 280 L 336 210" 
+        fill="none" 
+        stroke="url(#emeraldGrad)" 
+        stroke-width="18" 
+        stroke-linecap="round" 
+        stroke-linejoin="round"/>
+
+  <!-- Arrow Head -->
+  <path d="M 306 210 H 336 V 240" 
+        fill="none" 
+        stroke="url(#emeraldGrad)" 
+        stroke-width="18" 
+        stroke-linecap="round" 
+        stroke-linejoin="round"/>
+
+  <!-- Floating Coin Symbol -->
+  <circle cx="336" cy="336" r="44" fill="url(#emeraldGrad)" />
+  <text x="336" y="352" 
+        font-family="Arial, sans-serif" 
+        font-size="46" 
+        font-weight="bold" 
+        fill="#FFFFFF" 
+        text-anchor="middle">₹</text>
+</svg>
