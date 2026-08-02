@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fl_chart/fl_chart.dart';
@@ -84,14 +85,38 @@ class _InsightsScreenState extends State<InsightsScreen> {
   }
 
   Future<void> _initTts() async {
-    await _flutterTts.setLanguage("en-IN");
+    if (Platform.isIOS) {
+      await _flutterTts.setSharedInstance(true);
+      await _flutterTts.setIosAudioCategory(
+        IosTextToSpeechAudioCategory.playback,
+        [
+          IosTextToSpeechAudioCategoryOptions.allowBluetooth,
+          IosTextToSpeechAudioCategoryOptions.allowBluetoothA2DP,
+          IosTextToSpeechAudioCategoryOptions.mixWithOthers,
+          IosTextToSpeechAudioCategoryOptions.defaultToSpeaker,
+        ],
+        IosTextToSpeechAudioMode.defaultMode,
+      );
+    }
+    
+    // Attempt to set en-IN. If it returns 0 (fails), fall back to en-US.
+    int result = await _flutterTts.setLanguage("en-IN");
+    if (result == 0) {
+      await _flutterTts.setLanguage("en-US");
+    }
+    
     await _flutterTts.setPitch(1.0);
     await _flutterTts.setSpeechRate(0.5);
   }
 
   Future<void> _speak(String text) async {
     if (text.isNotEmpty) {
-      await _flutterTts.speak(text);
+      // Clean markdown symbols to make speech sound natural
+      final cleanText = text
+          .replaceAll(RegExp(r'[\*\#\_•\-\>]'), ' ')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      await _flutterTts.speak(cleanText);
     }
   }
 
