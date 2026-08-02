@@ -24,25 +24,21 @@ class ReceiptParser {
     double amount = 0.0;
     DateTime date = DateTime.now();
     ExpenseCategory category = ExpenseCategory.other;
-    List<String> items = [];
 
-    // 1. Get Title/Merchant (Shop Name)
+    // 1. Get Title/Merchant
     final genericHeaders = RegExp(
-      r'welcome|tax\s*invoice|retail\s*bill|cash\s*memo|receipt|invoice|payment\s*receipt|sales\s*receipt|cash\s*receipt|bill|statement|official\s*receipt|account\s*summary|summary\s*of',
+      r'welcome|tax\s*invoice|retail\s*bill|cash\s*memo|receipt|invoice|payment\s*receipt|sales\s*receipt|cash\s*receipt|bill|statement|official\s*receipt',
       caseSensitive: false,
     );
     if (lines.isNotEmpty) {
       for (int i = 0; i < lines.length && i < 6; i++) {
         final line = lines[i];
         final lowerLine = line.toLowerCase();
-        // Skip lines containing dates, emails, websites, phone numbers or too short
         if (genericHeaders.hasMatch(line) || 
             lowerLine.contains('@') || 
             lowerLine.contains('.com') || 
-            lowerLine.contains('.in') ||
             lowerLine.contains('date') || 
             lowerLine.contains('tel:') ||
-            lowerLine.contains('phone') ||
             RegExp(r'\d{10}').hasMatch(line) ||
             line.length < 3) {
           continue;
@@ -51,275 +47,250 @@ class ReceiptParser {
         break;
       }
     }
-
-    // Clean up title
     title = title.replaceAll(RegExp(r'[^\w\s\-\&\.]'), '').trim();
     if (title.isEmpty) title = "Scanned Receipt";
 
-    // 2. Extract Date (Word-based month support & numeric formats)
-    final monthsMap = {
-      'jan': 1, 'january': 1,
-      'feb': 2, 'february': 2,
-      'mar': 3, 'march': 3,
-      'apr': 4, 'april': 4,
-      'may': 5,
-      'jun': 6, 'june': 6,
-      'jul': 7, 'july': 7,
-      'aug': 8, 'august': 8,
-      'sep': 9, 'september': 9,
-      'oct': 10, 'october': 10,
-      'nov': 11, 'november': 11,
-      'dec': 12, 'december': 12,
-    };
-
-    final wordDateRegex = RegExp(
-      r'(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})\s*,\s*(\d{4})',
-      caseSensitive: false,
-    );
-
-    final numericDateRegex = RegExp(
-      r'(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})|(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})',
-    );
-
-    bool dateFound = false;
-
-    // Check for word dates first (e.g. July 13, 2015)
+    // 2. Extract Date
+    final numericDateRegex = RegExp(r'(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})|(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})');
     for (final line in lines) {
-      final match = wordDateRegex.firstMatch(line);
+      final match = numericDateRegex.firstMatch(line);
       if (match != null) {
         try {
-          final monthStr = match.group(1)!.toLowerCase();
-          final day = int.parse(match.group(2)!);
-          final year = int.parse(match.group(3)!);
-          final month = monthsMap[monthStr] ?? 1;
-          date = DateTime(year, month, day);
-          dateFound = true;
+          if (match.group(1) != null) {
+            final p1 = int.parse(match.group(1)!);
+            final p2 = int.parse(match.group(2)!);
+            int year = int.parse(match.group(3)!);
+            if (year < 100) year += 2000;
+            date = (p1 > 12) ? DateTime(year, p2, p1) : DateTime(year, p1, p2);
+          } else if (match.group(4) != null) {
+            date = DateTime(int.parse(match.group(4)!), int.parse(match.group(5)!), int.parse(match.group(6)!));
+          }
           break;
         } catch (_) {}
       }
     }
 
-    // Fallback to numeric formats (e.g. 07/04/15)
-    if (!dateFound) {
-      for (final line in lines) {
-        final match = numericDateRegex.firstMatch(line);
-        if (match != null) {
-          try {
-            if (match.group(1) != null) {
-              final p1 = int.parse(match.group(1)!);
-              final p2 = int.parse(match.group(2)!);
-              int year = int.parse(match.group(3)!);
-              if (year < 100) {
-                year += 2000;
-              }
-              // Detect MM/DD/YYYY vs DD/MM/YYYY based on bounds
-              if (p1 > 12 && p2 <= 12) {
-                date = DateTime(year, p2, p1);
-              } else if (p1 <= 12 && p2 > 12) {
-                date = DateTime(year, p1, p2);
-              } else {
-                date = DateTime(year, p1, p2);
-              }
-            } else if (match.group(4) != null) {
-              final year = int.parse(match.group(4)!);
-              final month = int.parse(match.group(5)!);
-              final day = int.parse(match.group(6)!);
-              date = DateTime(year, month, day);
-            }
-            break;
-          } catch (e) {}
+    // 3. Extract All Price Candidates
+    final priceRegex = RegExp(r'(?:₹|Rs\.?|INR|Ruppe|Ruppes|\$)?\s*(\d+(?:[,\s]\d{3})*(?:\s*[\.\,]\s*\d{1,3})?)', caseSensitive: false);
+    List<double> allNumbers = [];
+    for (final l in lines) {
+      String bridged = l;
+      for (int j = 0; j < 2; j++) {
+        bridged = bridged.replaceAllMapped(RegExp(r'(\d)\s+([0-9]{2,})'), (m) => '${m.group(1)}${m.group(2)}');
+      }
+      for (final m in priceRegex.allMatches(bridged)) {
+        String cleaned = m.group(1)?.replaceAll(RegExp(r'[, \s]'), '').replaceAll(',', '.') ?? '';
+        if ('.'.allMatches(cleaned).length > 1) {
+          int lastDot = cleaned.lastIndexOf('.');
+          cleaned = cleaned.substring(0, lastDot).replaceAll('.', '') + cleaned.substring(lastDot);
+        }
+        final v = double.tryParse(cleaned);
+        if (v != null && v < 1000000.0) {
+          if (v >= 2024 && v <= 2030 && !cleaned.contains('.')) continue;
+          allNumbers.add(v);
         }
       }
     }
 
-    // 3. Extract Amount
-    final totalKeywords = [
-      'grand total', 'net payable', 'payable', 'total due', 'total amount',
-      'amount due', 'amount payable', 'total charges', 'total', 'net', 'amount', 
-      'pay', 'due', 'sum', 'balance due', 'charges', 'received', 'rounded'
-    ];
-    double? foundTotal;
-    
-    // Match prices containing optional commas and 1 to 3 decimals
-    final priceRegex = RegExp(r'(?:₹|Rs\.?|\$)?\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,3})?|\d+(?:\.\d{1,3})?)');
+    // 4. Extract Amount
+    double? foundTotal = _findSumValidatedTotal(allNumbers);
 
-    // Search lines in reverse to find the grand total at the bottom first
-    for (final line in lines.reversed) {
-      final lowerLine = line.toLowerCase();
-      if (totalKeywords.any((keyword) => lowerLine.contains(keyword))) {
-        final matches = priceRegex.allMatches(line);
-        double? maxInLine;
-        for (final m in matches) {
-          final cleanedPriceStr = m.group(1)?.replaceAll(',', '') ?? '';
-          final val = double.tryParse(cleanedPriceStr);
-          if (val != null && val < 1000000.0) {
-            // Skip years
-            if (val >= 2020 && val <= 2035 && !cleanedPriceStr.contains('.')) {
-              continue;
-            }
-            if (maxInLine == null || val > maxInLine) {
-              maxInLine = val;
-            }
-          }
-        }
-        if (maxInLine != null) {
-          foundTotal = maxInLine;
-          break;
-        }
-      }
-    }
-
-    // Fallback: Pick the maximum valid looking number in the receipt
     if (foundTotal == null) {
-      final allPrices = <double>[];
-      for (final line in lines) {
-        final matches = priceRegex.allMatches(line);
-        for (final m in matches) {
-          final cleanedPriceStr = m.group(1)?.replaceAll(',', '') ?? '';
-          final val = double.tryParse(cleanedPriceStr);
-          if (val != null) {
-            // Exclude year ranges
-            if (val >= 2020 && val <= 2035 && !cleanedPriceStr.contains('.')) {
-              continue;
+      final totalKeywords = [
+        'grand total', 'net payable', 'payable', 'total due', 'total amount',
+        'amount due', 'amount payable', 'total', 'net', 'amount', 'pay', 'due', 'sum', 
+        'balance', 'rupees', 'rupee', 'ruppe', 'ruppes', 'totel', 'subtotal'
+      ];
+      
+      for (int i = lines.length - 1; i >= 0; i--) {
+        final line = lines[i];
+        if (totalKeywords.any((k) => line.toLowerCase().contains(k))) {
+          List<String> contextLines = [];
+          if (i > 0) contextLines.add(lines[i-1]);
+          contextLines.add(line);
+          if (i + 1 < lines.length) contextLines.add(lines[i+1]);
+
+          String fullBlock = contextLines.join(' ');
+          
+          // BRIDGE: Join digits separated by spaces or artifacts (e.g., "7 56" -> "756")
+          String bridged = fullBlock
+              .replaceAll(RegExp(r'(?<=\d)\s*[I|l/]\s*(?=\d{2})'), '7') 
+              .replaceAll(RegExp(r'(?<=\d)\s*[S]\s*(?=\d)'), '5')      
+              .replaceAll(RegExp(r'(?<=\d)\s*[O]\s*(?=\d)'), '0');
+
+          for (int j = 0; j < 3; j++) {
+             bridged = bridged.replaceAllMapped(RegExp(r'(\d)\s+([0-9]{2,})'), (m) => '${m.group(1)}${m.group(2)}');
+          }
+
+          double? maxInContext;
+          final matches = priceRegex.allMatches(bridged);
+          for (final m in matches) {
+            String cleaned = m.group(1)?.replaceAll(RegExp(r'[, \s]'), '').replaceAll(',', '.') ?? '';
+            if ('.'.allMatches(cleaned).length > 1) {
+              int lastDot = cleaned.lastIndexOf('.');
+              cleaned = cleaned.substring(0, lastDot).replaceAll('.', '') + cleaned.substring(lastDot);
             }
-            // Exclude phone number/invoice ID ranges
-            if (val > 1000000.0) {
-              continue;
+            final val = double.tryParse(cleaned);
+            if (val != null && val < 1000000.0) {
+              if (val >= 2024 && val <= 2030 && !cleaned.contains('.')) continue;
+              if (maxInContext == null || val > maxInContext) maxInContext = val;
             }
-            allPrices.add(val);
+          }
+          
+          if (maxInContext != null) {
+            foundTotal = maxInContext;
+            break;
           }
         }
       }
-      if (allPrices.isNotEmpty) {
-        allPrices.sort();
-        foundTotal = allPrices.last;
-      }
+    }
+
+    if (foundTotal == null && allNumbers.isNotEmpty) {
+      final sortedNumbers = List<double>.from(allNumbers)..sort();
+      foundTotal = sortedNumbers.last;
     }
 
     amount = foundTotal ?? 0.0;
-
-    // 4. Determine Category
-    final lowerTitle = title.toLowerCase();
-    final lowerFullText = text.toLowerCase();
     
-    if (RegExp(r'restaurant|cafe|starbucks|mcdonald|food|hotel|dining|burger|pizza|coffee|tea|bakery|canteen|eats|grill|kitchen|swiggy|zomato|kfc|dominos|subway|bistro|deli|dhaba').hasMatch(lowerTitle) ||
-        RegExp(r'restaurant|cafe|starbucks|mcdonald|food|hotel|dining|burger|pizza|coffee|tea|bakery|canteen|eats|grill|kitchen|swiggy|zomato|kfc|dominos|subway|bistro|deli|dhaba').hasMatch(lowerFullText)) {
-      category = ExpenseCategory.food;
-    } else if (RegExp(r'uber|ola|taxi|fuel|petrol|diesel|metro|railway|flight|travel|auto|cab|transport|shell|gas station|garage|rapido|indrive|loco|train|bus').hasMatch(lowerTitle) ||
-               RegExp(r'uber|ola|taxi|fuel|petrol|diesel|metro|railway|flight|travel|auto|cab|transport|shell|gas station|garage|rapido|indrive|loco|train|bus').hasMatch(lowerFullText)) {
-      category = ExpenseCategory.transport;
-    } else if (RegExp(r'dmart|amazon|flipkart|zara|h\&m|grocery|mall|store|market|clothing|shoes|apparel|supermarket|mart|reliance|retail|billing|myntra|meesho|trends|max|pantaloons|lifestyle').hasMatch(lowerTitle) ||
-               RegExp(r'dmart|amazon|flipkart|zara|h\&m|grocery|mall|store|market|clothing|shoes|apparel|supermarket|mart|reliance|retail|billing|myntra|meesho|trends|max|pantaloons|lifestyle').hasMatch(lowerFullText)) {
-      category = ExpenseCategory.shopping;
-    } else if (RegExp(r'netflix|spotify|cinema|movie|theater|club|concert|game|show|ticket|entertainment|pvr|bookmyshow').hasMatch(lowerTitle) ||
-               RegExp(r'netflix|spotify|cinema|movie|theater|club|concert|game|show|ticket|entertainment|pvr|bookmyshow').hasMatch(lowerFullText)) {
-      category = ExpenseCategory.entertainment;
-    } else if (RegExp(r'power|electricity|water|gas|internet|wifi|phone|recharge|bill|postpaid|telecom|airtel|jio|bsnl|vi |recharge|broadband').hasMatch(lowerTitle) ||
-               RegExp(r'power|electricity|water|gas|internet|wifi|phone|recharge|bill|postpaid|telecom|airtel|jio|bsnl|vi |recharge|broadband').hasMatch(lowerFullText)) {
-      category = ExpenseCategory.utilities;
-    } else if (RegExp(r'pharmacy|medical|doctor|hospital|clinic|medicine|dental|chemist|apollomed|health|apothecary|wellness|labs|patient|care\s*room|radiology|laboratory|services').hasMatch(lowerTitle) ||
-               RegExp(r'pharmacy|medical|doctor|hospital|clinic|medicine|dental|chemist|apollomed|health|apothecary|wellness|labs|patient|care\s*room|radiology|laboratory|services').hasMatch(lowerFullText)) {
-      category = ExpenseCategory.healthcare;
-    } else if (RegExp(r'school|college|tuition|book|course|udemy|stationary|fee|education|library|academy|coaching|class|admission|semester|term').hasMatch(lowerTitle) ||
-               RegExp(r'school|college|tuition|book|course|udemy|stationary|fee|education|library|academy|coaching|class|admission|semester|term').hasMatch(lowerFullText)) {
-      category = ExpenseCategory.education;
-    } else {
-      category = ExpenseCategory.other;
-    }
+    // Apply OCR Error Correction (e.g. for misrecognized currency symbol ₹ -> 7)
+    amount = _correctOcrErrors(amount, allNumbers);
 
-    // 5. Try to extract list items (supporting column-based layouts)
-    final skipKeywords = RegExp(
-      r'welcome|total|subtotal|tax|cash|balance|payment|invoice|bill|receipt|date|trade|name|shopping|type|upi|item|rs|\$|qty|quantity|price',
-      caseSensitive: false,
-    );
-
-    final mixedPattern = RegExp(r'^([a-zA-Z\s\-]{3,25})\s+(?:₹|Rs\.?|\$)?\s*(\d+(?:\.\d{1,3})?)$', caseSensitive: false);
-    final pureNamePattern = RegExp(r'^[a-zA-Z\s\-&]{3,25}$');
-    final purePricePattern = RegExp(r'^(?:₹|Rs\.?|\$)?\s*(\d+(?:\.\d{1,3})?)$');
-
-    // First: Look for row-based mixed lines
-    for (final line in lines) {
-      if (skipKeywords.hasMatch(line)) continue;
-      final m = mixedPattern.firstMatch(line);
-      if (m != null) {
-        final name = m.group(1)!.trim();
-        final price = m.group(2)!.trim();
-        items.add("- $name: ₹$price");
-      }
-    }
-
-    // Second: Fallback to column-based pairing if mixed lines didn't capture items
-    if (items.isEmpty) {
-      final List<String> names = [];
-      final List<String> prices = [];
-
-      for (final line in lines) {
-        if (skipKeywords.hasMatch(line)) continue;
-        
-        if (pureNamePattern.hasMatch(line)) {
-          names.add(line.trim());
-        } else {
-          final m = purePricePattern.firstMatch(line);
-          if (m != null) {
-            prices.add(m.group(1)!.trim());
-          }
-        }
-      }
-
-      final count = names.length < prices.length ? names.length : prices.length;
-      for (int i = 0; i < count; i++) {
-        items.add("- ${names[i]}: ₹${prices[i]}");
-      }
-    }
-
-    // Third: Detect discount and coupon blocks to append
-    final discountKeywords = RegExp(
-      r'discount|coupon|promo|off|savings|deduction|less|discounted',
-      caseSensitive: false,
-    );
-    for (final line in lines) {
-      final lowerLine = line.toLowerCase();
-      if (discountKeywords.hasMatch(lowerLine)) {
-        final match = priceRegex.firstMatch(line);
-        if (match != null) {
-          final val = match.group(1)?.replaceAll(',', '') ?? '';
-          if (double.tryParse(val) != null) {
-            final nameMatch = line.split(RegExp(r'\d'))[0].replaceAll(RegExp(r'[^\w\s\-]'), '').trim();
-            final cleanName = nameMatch.isEmpty ? "Discount/Coupon" : nameMatch;
-            items.add("- $cleanName: -₹$val");
-          }
-        }
-      }
-    }
-
-    // 6. Extract Bill/Receipt/Account Number
-    String? billNumber;
-    final billNoRegex = RegExp(
-      r'(?:invoice|bill\s*no|bill\s*number|receipt\s*no|receipt\s*number|inv\s*no|txn\s*id|transaction\s*id|rec\s*no|account\s*#|account\s*no|account\s*number)[:#\s-]*([a-zA-Z0-9\-\/]{3,25})',
-      caseSensitive: false,
-    );
-    for (final line in lines) {
-      final match = billNoRegex.firstMatch(line);
-      if (match != null) {
-        billNumber = match.group(1)?.trim();
-        break;
-      }
-    }
-
-    String note = "Parsed from scanned bill.";
-    if (billNumber != null && billNumber.isNotEmpty) {
-      note = "Bill/Account No: $billNumber\n$note";
-    }
-    if (items.isNotEmpty) {
-      note += "\n\nItems found:\n" + items.join('\n');
-    }
+    // 5. Determine Category
+    final textLower = text.toLowerCase();
+    if (RegExp(r'food|restaurant|cafe|burger|pizza|coffee|swiggy|zomato').hasMatch(textLower)) category = ExpenseCategory.food;
+    else if (RegExp(r'uber|ola|taxi|fuel|petrol|travel|transport').hasMatch(textLower)) category = ExpenseCategory.transport;
+    else if (RegExp(r'amazon|flipkart|mart|store|shopping|mall').hasMatch(textLower)) category = ExpenseCategory.shopping;
+    else if (RegExp(r'bill|recharge|electricity|water|wifi|jio|airtel').hasMatch(textLower)) category = ExpenseCategory.utilities;
+    else category = ExpenseCategory.other;
 
     return ParsedReceipt(
       title: title,
       amount: amount,
       date: date,
       category: category,
-      note: note,
+      note: "Parsed from scanned bill.",
     );
+  }
+
+  static double? _findSumValidatedTotal(List<double> allNumbers) {
+    if (allNumbers.length < 3) return null;
+
+    // Collect all numbers and their corrected candidates (starting with 7)
+    List<double> candidates = [];
+    for (double num in allNumbers) {
+      candidates.add(num);
+      String numStr = num.toStringAsFixed(2);
+      if (numStr.endsWith('.00')) {
+        numStr = numStr.substring(0, numStr.length - 3);
+      }
+      if (numStr.startsWith('7') && numStr.length >= 3) {
+        double? corr = double.tryParse(numStr.substring(1));
+        if (corr != null) {
+          candidates.add(corr);
+        }
+      }
+    }
+
+    // Keep duplicates to allow identical taxes or line item values
+    final nums = List<double>.from(candidates)..sort();
+
+    // Check pairs (A + B = T) from largest to smallest candidate
+    for (int t = nums.length - 1; t >= 0; t--) {
+      final T = nums[t];
+      for (int i = 0; i < t; i++) {
+        for (int j = i + 1; j < t; j++) {
+          if ((nums[i] + nums[j] - T).abs() < 0.01) {
+            return T;
+          }
+        }
+      }
+    }
+
+    // Check triples (A + B + C = T)
+    for (int t = nums.length - 1; t >= 0; t--) {
+      final T = nums[t];
+      for (int i = 0; i < t; i++) {
+        for (int j = i + 1; j < t; j++) {
+          for (int k = j + 1; k < t; k++) {
+            if ((nums[i] + nums[j] + nums[k] - T).abs() < 0.01) {
+              return T;
+            }
+          }
+        }
+      }
+    }
+
+    // Heuristic: If a number >= 10.0 appears 2 or more times (e.g. Total, Grand Total, Card Payment),
+    // and is the maximum of such recurring numbers, it is highly likely to be the total.
+    double? maxRecurring;
+    final counts = <double, int>{};
+    for (final n in nums) {
+      if (n < 10.0) continue; // ignore small values like quantities/dates
+      counts[n] = (counts[n] ?? 0) + 1;
+      if (counts[n]! >= 2) {
+        if (maxRecurring == null || n > maxRecurring) {
+          maxRecurring = n;
+        }
+      }
+    }
+    if (maxRecurring != null) {
+      return maxRecurring;
+    }
+    
+    return null;
+  }
+
+  static double _correctOcrErrors(double amount, List<double> allNumbers) {
+    if (amount <= 0) return amount;
+
+    String amountStr = amount.toStringAsFixed(2);
+    if (amountStr.endsWith('.00')) {
+      amountStr = amountStr.substring(0, amountStr.length - 3);
+    }
+    
+    // Only strip if the amount starts with '7' (common '₹' -> '7' misrecognition)
+    if (amountStr.startsWith('7') && amountStr.length >= 3) {
+      String correctedStr = amountStr.substring(1);
+      double? correctedAmount = double.tryParse(correctedStr);
+      
+      if (correctedAmount != null && correctedAmount > 0) {
+        // Collect other candidate numbers, excluding the total amount itself to avoid circular checks
+        List<double> otherNumbers = List<double>.from(allNumbers)..remove(amount);
+        
+        List<double> candidates = [];
+        for (double num in otherNumbers) {
+          candidates.add(num);
+          String numStr = num.toStringAsFixed(2);
+          if (numStr.endsWith('.00')) {
+            numStr = numStr.substring(0, numStr.length - 3);
+          }
+          // If another candidate starts with '7', add its corrected version too
+          if (numStr.startsWith('7') && numStr.length >= 3) {
+            double? corr = double.tryParse(numStr.substring(1));
+            if (corr != null) {
+              candidates.add(corr);
+            }
+          }
+        }
+        
+        candidates = candidates.toSet().toList();
+        
+        // 1. Check if any two candidates sum to the corrected amount
+        for (int i = 0; i < candidates.length; i++) {
+          for (int j = i + 1; j < candidates.length; j++) {
+            if ((candidates[i] + candidates[j] - correctedAmount).abs() < 0.01) {
+              return correctedAmount;
+            }
+          }
+        }
+        
+        // 2. Check if the corrected amount itself is present in the candidates
+        if (candidates.contains(correctedAmount)) {
+          return correctedAmount;
+        }
+      }
+    }
+    
+    return amount;
   }
 }

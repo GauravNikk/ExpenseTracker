@@ -133,6 +133,16 @@ class _HomeScreenState extends State<HomeScreen> {
           );
         }
 
+        if (state is AuthInitial) {
+          return Scaffold(
+            body: Center(
+              child: CircularProgressIndicator(
+                valueColor: AlwaysStoppedAnimation<Color>(Theme.of(context).colorScheme.primary),
+              ),
+            ),
+          );
+        }
+
         // Show LoginScreen for Unauthenticated, AuthLoading, AuthFailure, TOTPVerificationRequired
         _currentScreen = const DashboardScreen();
         _selectedMenuItemIndex = 0;
